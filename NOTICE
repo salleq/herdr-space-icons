@@ -1,0 +1,7 @@
+Space Icons
+This mod is a modified copy of the "spaces" mod shipped with Herdr (version 0.1.18),
+licensed under the Apache License 2.0 (see LICENSE).
+
+Changes: each space row shows a project favicon or a keyword-picked icon instead of
+the first letter; favicon search, copy and caching were added; the 22 icons in
+mods/space-icons/*.svg are original line drawings.

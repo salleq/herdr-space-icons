@@ -186,7 +186,7 @@ function spaceAvatar(name) {
 // Descriptive icon for a space, picked by keywords in its name or repo.
 // First match wins; no match keeps the letter. Add your own words here.
 const ICONS = [
-  ["docker", /docker|container|compose|k8s|kube|helm/],
+  ["container", /docker|container|compose|k8s|kube|helm/],
   ["database", /\bdb\b|sql|postgres|mongo|redis|database|data\b/],
   ["cloud", /cloud|aws|azure|gcp|terraform|infra|deploy/],
   ["shield", /secur|auth|vpn|firewall|vault|pentest/],

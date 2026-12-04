@@ -1,5 +1,7 @@
 # Space Icons for Herdr
 
+![Space Icons](preview.png)
+
 A [Herdr](https://herdr.dev) mod: the spaces list shows a descriptive icon for each
 workspace instead of its first letter.
 

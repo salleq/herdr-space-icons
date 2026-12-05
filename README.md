@@ -35,3 +35,21 @@ original mod does, and for spaces on another machine runs `sh`, `git`, `find`, `
 - Other machines (`hc`): macOS or Linux. A Windows machine gets no favicons.
 
 Files over 4 MB are ignored. Based on Herdr's `spaces` mod, Apache-2.0 (see `NOTICE`).
+
+## Settings: what is searched
+
+On first run the mod writes `<herdr home>/space-icons.json` (`~/.config/herdr-app/` on
+macOS/Linux, `%USERPROFILE%\.config\herdr-app\` on Windows) with every default in it. Edit it
+to look for other files:
+
+| Key | Meaning |
+| --- | --- |
+| `paths` | Files checked first, relative to the repo's top folder, in this order. |
+| `search` | Then, per rule in order, files whose name matches one of `names` (`*` and `?` wildcards, any case) up to `depth` folders deep. First match wins. |
+| `skipFolders` | Folders never searched. |
+| `maxFileKB` | Bigger files are ignored. |
+
+For example, to also use `logo.svg` or `icon.png`, add a rule:
+`{ "names": ["logo.svg", "icon.png"], "depth": 2 }` to `search`.
+`.svg`, `.png`, `.jpg`, `.webp` and `.ico` (holding a PNG) work. A change applies after the
+mod reloads (restart Herdr, or switch layout away and back); the favicon cache clears itself.

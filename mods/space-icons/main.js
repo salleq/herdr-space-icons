@@ -11,25 +11,79 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { readFile, writeFile, readdir, exists, mkdir, unlink } from "fs/promises";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome, readTextFile, writeTextFile } from "herdr";
 
 // ---- Favicons -------------------------------------------------------------
-const MAX_FAVICON = 4_000_000;
-const FAV_FILES = [
-  "favicon.svg", "favicon.png", "favicon.ico",
-  "public/favicon.svg", "public/favicon.png", "public/favicon.ico",
-  "static/favicon.svg", "static/favicon.png", "static/favicon.ico",
-  "src/favicon.svg", "src/favicon.png", "src/favicon.ico",
-  "app/icon.svg", "app/icon.png", "app/favicon.ico",
-  "src/app/icon.svg", "src/app/icon.png", "src/app/favicon.ico",
-  "assets/favicon.svg", "assets/favicon.png", "assets/favicon.ico",
-  "web/favicon.ico", "docs/favicon.ico", "www/favicon.ico", "site/favicon.ico",
-  "images/favicon.png", "img/favicon.png", "data/favicon.png",
-  "frontend/public/favicon.svg", "frontend/public/favicon.png", "frontend/public/favicon.ico",
-  "client/public/favicon.svg", "client/public/favicon.png", "client/public/favicon.ico",
-  "web/public/favicon.svg", "web/public/favicon.png", "web/public/favicon.ico",
-];
-const FAV_SKIP = new Set(["node_modules", ".git", ".venv", "venv", "target", "__pycache__", ".next"]);
+// Settings: <herdr home>/space-icons.json, created with these defaults on first run.
+// Edit it to search for other files; changes apply after the mod reloads (restart Herdr,
+// or switch layout away and back) and the favicon cache is then cleared by itself.
+//   paths       files checked first, relative to the repo's top folder, in this order
+//   search      then, per rule in order: files whose name matches one of `names`
+//               (* and ? wildcards, any case) up to `depth` folders deep; first match wins
+//   skipFolders folders never searched
+//   maxFileKB   bigger files are ignored
+// An .svg, .png, .jpg, .webp or .ico (one holding a PNG) works as the icon.
+const DEFAULT_CFG = {
+  paths: [
+    "favicon.svg", "favicon.png", "favicon.ico",
+    "public/favicon.svg", "public/favicon.png", "public/favicon.ico",
+    "static/favicon.svg", "static/favicon.png", "static/favicon.ico",
+    "src/favicon.svg", "src/favicon.png", "src/favicon.ico",
+    "app/icon.svg", "app/icon.png", "app/favicon.ico",
+    "src/app/icon.svg", "src/app/icon.png", "src/app/favicon.ico",
+    "assets/favicon.svg", "assets/favicon.png", "assets/favicon.ico",
+    "web/favicon.ico", "docs/favicon.ico", "www/favicon.ico", "site/favicon.ico",
+    "images/favicon.png", "img/favicon.png", "data/favicon.png",
+    "frontend/public/favicon.svg", "frontend/public/favicon.png", "frontend/public/favicon.ico",
+    "client/public/favicon.svg", "client/public/favicon.png", "client/public/favicon.ico",
+    "web/public/favicon.svg", "web/public/favicon.png", "web/public/favicon.ico",
+  ],
+  search: [
+    { names: ["favicon.svg", "favicon.png", "favicon.ico"], depth: 3 },
+    { names: ["apple-touch-icon*.png"], depth: 4 },
+  ],
+  skipFolders: ["node_modules", ".git", ".venv", "venv", "target", "__pycache__", ".next"],
+  maxFileKB: 4000,
+};
+
+let cfg = DEFAULT_CFG;
+let cfgLoaded = null;
+// Reads the settings file once (writes the defaults if it is missing). Bad parts fall back
+// to the defaults. A changed file clears the remembered favicon paths.
+function loadConfig() {
+  return (cfgLoaded ??= (async () => {
+    const file = `${appHome()}/space-icons.json`;
+    let text = null;
+    try { text = await readTextFile(file); } catch {}
+    let user = {};
+    if (text == null) {
+      try { await writeTextFile(file, JSON.stringify(DEFAULT_CFG, null, 2) + "\n", null); } catch {}
+    } else {
+      try { user = JSON.parse(text) ?? {}; } catch (e) { console.log("space-icons.json: " + e); }
+    }
+    const strs = (v, d) => Array.isArray(v) && v.every((x) => typeof x === "string") ? v : d;
+    const search = Array.isArray(user.search)
+      ? user.search.filter((r) => r && Array.isArray(r.names) && r.names.length).map((r) => ({ names: strs(r.names, []), depth: Math.max(0, Math.min(8, Number(r.depth) || 0)) }))
+      : DEFAULT_CFG.search;
+    cfg = {
+      paths: strs(user.paths, DEFAULT_CFG.paths),
+      search,
+      skipFolders: strs(user.skipFolders, DEFAULT_CFG.skipFolders),
+      maxFileKB: Number(user.maxFileKB) > 0 ? Number(user.maxFileKB) : DEFAULT_CFG.maxFileKB,
+    };
+    const sig = JSON.stringify(cfg);
+    try {
+      if (localStorage.getItem("space-icons.cfg") !== sig) {
+        localStorage.setItem("space-icons.cfg", sig);
+        localStorage.removeItem("space-icons.favicons");
+      }
+    } catch {}
+    return cfg;
+  })());
+}
+const maxBytes = () => cfg.maxFileKB * 1000;
+const globRe = (g) => new RegExp("^" + g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i");
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // The repo's top folder: the nearest parent with .git, else the folder itself.
 async function repoTop(cwd) {
@@ -43,7 +97,7 @@ async function repoTop(cwd) {
   return cwd;
 }
 
-// First file under dir (breadth first, depth-limited) whose name matches re.
+// First file under dir (breadth first, depth-limited) whose name matches (a function of the name).
 async function walkFor(dir, re, depth) {
   let level = [dir], seen = 0;
   for (let d = 0; d <= depth; d++) {
@@ -53,8 +107,8 @@ async function walkFor(dir, re, depth) {
       try { entries = await readdir(folder, { withFileTypes: true }); } catch { continue; }
       for (const e of entries) {
         if (++seen > 600) return null;
-        if (e.isDirectory()) { if (!FAV_SKIP.has(e.name)) next.push(`${folder}/${e.name}`); }
-        else if (re.test(e.name)) return `${folder}/${e.name}`;
+        if (e.isDirectory()) { if (!cfg.skipFolders.includes(e.name)) next.push(`${folder}/${e.name}`); }
+        else if (re(e.name)) return `${folder}/${e.name}`;
       }
     }
     level = next;
@@ -64,23 +118,32 @@ async function walkFor(dir, re, depth) {
 
 async function findLocal(cwd) {
   const top = await repoTop(cwd);
-  for (const f of FAV_FILES) if (await exists(`${top}/${f}`)) return { top, path: `${top}/${f}` };
-  const fav = await walkFor(top, /^favicon\.(svg|png|ico)$/i, 3) ?? await walkFor(top, /^apple-touch-icon.*\.png$/i, 4);
-  return fav ? { top, path: fav } : null;
+  for (const f of cfg.paths) if (await exists(`${top}/${f}`)) return { top, path: `${top}/${f}` };
+  for (const rule of cfg.search) {
+    const res = rule.names.map(globRe);
+    const hit = await walkFor(top, (n) => res.some((re) => re.test(n)), rule.depth);
+    if (hit) return { top, path: hit };
+  }
+  return null;
 }
 
 // Another machine: its Unix sh finds the file (a Windows machine has none: no icon).
 async function findRemote(cwd, on) {
+  const skip = cfg.skipFolders.map((s) => `-not -path ${shq(`*/${s}/*`)}`).join(" ");
+  const rules = cfg.search.map((r) => {
+    const names = r.names.map((n) => `-iname ${shq(n)}`).join(" -o ");
+    return `[ -z "$f" ] && f=$(find "$top" -maxdepth ${r.depth + 1} -type f \( ${names} \) ${skip} 2>/dev/null | head -1)`;
+  }).join("\n    ");
   const script = `
     top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null || echo "$1")"; shift
     for f in "$@"; do
       [ -f "$top/$f" ] && { echo "$top"; echo "$top/$f"; exit 0; }
     done
-    f=$(find "$top" -maxdepth 3 \\( -iname favicon.svg -o -iname favicon.png -o -iname favicon.ico \\) -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | head -1)
-    [ -z "$f" ] && f=$(find "$top" -maxdepth 4 -iname 'apple-touch-icon*.png' -not -path '*/node_modules/*' -not -path '*/.git/*' 2>/dev/null | head -1)
+    f=
+    ${rules}
     [ -n "$f" ] && { echo "$top"; echo "$f"; exit 0; }
     exit 1`;
-  const r = await exec("sh", ["-c", script, "sh", cwd, ...FAV_FILES], { on });
+  const r = await exec("sh", ["-c", script, "sh", cwd, ...cfg.paths], { on });
   if (r.code !== 0) return null;
   const [top, path] = r.stdout.trim().split("\n");
   return path ? { top, path } : null;
@@ -102,7 +165,7 @@ function fromBase64(text) {
 
 async function fetchRemote(path, on) {
   const size = await exec("sh", ["-c", 'wc -c < "$1"', "sh", path], { on });
-  if (size.code !== 0 || Number(size.stdout.trim()) > MAX_FAVICON) return null;
+  if (size.code !== 0 || Number(size.stdout.trim()) > maxBytes()) return null;
   const r = await exec("sh", ["-c", 'base64 < "$1" | tr -d "\\n"', "sh", path], { on, timeout: 120000 });
   return r.code === 0 ? fromBase64(r.stdout.trim()) : null;
 }
@@ -473,10 +536,11 @@ export default class Spaces extends View {
     this.favs ??= {};
     const key = `${on ?? ""}:${top}`;
     if (this.favs[key]) return this.favs[key];
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem("space-icons.favicons") ?? "{}"); } catch {}
-    if (saved[key]) return (this.favs[key] = Promise.resolve(saved[key]));
-    return (this.favs[key] = this.findFavicon(top, on).then((f) => {
+    return (this.favs[key] = loadConfig().then(async () => {
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem("space-icons.favicons") ?? "{}"); } catch {}
+      if (saved[key]) return saved[key];
+      const f = await this.findFavicon(top, on);
       if (f) {
         try { saved = JSON.parse(localStorage.getItem("space-icons.favicons") ?? "{}"); } catch { saved = {}; }
         saved[key] = f;
@@ -502,7 +566,7 @@ export default class Spaces extends View {
       // The icon is saved as png when an .ico holds one; unchanged otherwise.
       for (const e of new Set([ext, "png"])) if (e !== "ico" && await nonEmpty(`${dir}/${out(e)}`)) return `favicons/${out(e)}`;
       let bytes = on ? await fetchRemote(found.path, on) : await readFile(found.path);
-      if (!bytes || bytes.length > MAX_FAVICON) return null;
+      if (!bytes || bytes.length > maxBytes()) return null;
       if (ext === "ico") {
         const png = pngFromIco(bytes);
         if (png) { bytes = png; ext = "png"; }

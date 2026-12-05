@@ -30,8 +30,8 @@ original mod does, and for spaces on another machine runs `sh`, `git`, `find`, `
 
 ## Platforms
 
-- Local Herdr app: macOS (tested). Windows and Linux use only Herdr's `fs` API and should
-  work; Windows is untested.
+- Local Herdr app: macOS and Windows (tested). Linux uses only Herdr's `fs` API and should
+  work. On Windows, `writeFile` of bytes writes an empty file, so icons are saved via base64 + PowerShell.
 - Other machines (`hc`): macOS or Linux. A Windows machine gets no favicons.
 
 Files over 4 MB are ignored. Based on Herdr's `spaces` mod, Apache-2.0 (see `NOTICE`).

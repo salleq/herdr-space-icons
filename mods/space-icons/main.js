@@ -10,7 +10,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { readFile, writeFile, readdir, exists, mkdir } from "fs/promises";
+import { readFile, writeFile, readdir, exists, mkdir, unlink } from "fs/promises";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, appHome } from "herdr";
 
 // ---- Favicons -------------------------------------------------------------
@@ -105,6 +105,32 @@ async function fetchRemote(path, on) {
   if (size.code !== 0 || Number(size.stdout.trim()) > MAX_FAVICON) return null;
   const r = await exec("sh", ["-c", 'base64 < "$1" | tr -d "\\n"', "sh", path], { on, timeout: 120000 });
   return r.code === 0 ? fromBase64(r.stdout.trim()) : null;
+}
+
+async function nonEmpty(p) {
+  try { return (await exists(p)) && (await readFile(p)).length > 0; } catch { return false; }
+}
+
+function toBase64(b) {
+  let out = "";
+  for (let i = 0; i < b.length; i += 3) {
+    const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < b.length ? B64[(n >> 6) & 63] : "=") + (i + 2 < b.length ? B64[n & 63] : "=");
+  }
+  return out;
+}
+
+// writeFile with bytes writes an empty file on Windows: save as base64 text
+// (strings work) and let PowerShell decode it.
+async function writeBytes(path, bytes) {
+  await writeFile(path, bytes);
+  if ((await readFile(path)).length === bytes.length) return;
+  const tmp = `${path}.b64`;
+  await writeFile(tmp, toBase64(bytes));
+  const r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+    "& { param($o,$i) [IO.File]::WriteAllBytes($o,[Convert]::FromBase64String([IO.File]::ReadAllText($i))) }", path, tmp]);
+  try { await unlink(tmp); } catch {}
+  if (r.code !== 0) throw new Error(r.stderr);
 }
 
 // An .ico often holds a PNG: take the biggest one out (the loader may not read .ico).
@@ -474,7 +500,7 @@ export default class Spaces extends View {
       let ext = found.path.split(".").pop().toLowerCase();
       const out = (e) => `${base}-${h.toString(36)}.${e}`;
       // The icon is saved as png when an .ico holds one; unchanged otherwise.
-      for (const e of new Set([ext, "png"])) if (e !== "ico" && await exists(`${dir}/${out(e)}`)) return `favicons/${out(e)}`;
+      for (const e of new Set([ext, "png"])) if (e !== "ico" && await nonEmpty(`${dir}/${out(e)}`)) return `favicons/${out(e)}`;
       let bytes = on ? await fetchRemote(found.path, on) : await readFile(found.path);
       if (!bytes || bytes.length > MAX_FAVICON) return null;
       if (ext === "ico") {
@@ -482,7 +508,7 @@ export default class Spaces extends View {
         if (png) { bytes = png; ext = "png"; }
       }
       await mkdir(dir, { recursive: true });
-      await writeFile(`${dir}/${out(ext)}`, bytes);
+      await writeBytes(`${dir}/${out(ext)}`, bytes);
       return `favicons/${out(ext)}`;
     } catch {
       return null;

@@ -132,7 +132,7 @@ async function findRemote(cwd, on) {
   const skip = cfg.skipFolders.map((s) => `-not -path ${shq(`*/${s}/*`)}`).join(" ");
   const rules = cfg.search.map((r) => {
     const names = r.names.map((n) => `-iname ${shq(n)}`).join(" -o ");
-    return `[ -z "$f" ] && f=$(find "$top" -maxdepth ${r.depth + 1} -type f \( ${names} \) ${skip} 2>/dev/null | head -1)`;
+    return `[ -z "$f" ] && f=$(find "$top" -maxdepth ${r.depth + 1} -type f \\( ${names} \\) ${skip} 2>/dev/null | head -1)`;
   }).join("\n    ");
   const script = `
     top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null || echo "$1")"; shift

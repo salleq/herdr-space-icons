@@ -53,3 +53,22 @@ For example, to also use `logo.svg` or `icon.png`, add a rule:
 `{ "names": ["logo.svg", "icon.png"], "depth": 2 }` to `search`.
 `.svg`, `.png`, `.jpg`, `.webp` and `.ico` (holding a PNG) work. A change applies after the
 mod reloads (restart Herdr, or switch layout away and back); the favicon cache clears itself.
+
+## Tests
+
+```
+npm test
+```
+
+Needs Node 20+ (no dependencies). The tests cover the pure helpers in `mods/space-icons/lib.js`
+(settings, wildcards, base64, `.ico` unpacking), run the generated remote search script with a
+real `sh` against fixture folders, and check the mod's files (every icon in the `ICONS` table has
+its SVG, `mod.json` is valid, imports exist). Put new logic that does not need Herdr's APIs in
+`lib.js` so it can be tested.
+
+They run automatically on every push and pull request (GitHub Actions: Linux, macOS and Windows,
+Node 20 and 22), and locally before every `git push` once you enable the hook, one time per clone:
+
+```
+git config core.hooksPath .githooks
+```

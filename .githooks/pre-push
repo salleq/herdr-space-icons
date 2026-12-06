@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the tests before every push. Enable once per clone: git config core.hooksPath .githooks
+exec npm test
